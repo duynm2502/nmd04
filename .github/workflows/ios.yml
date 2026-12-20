@@ -1,0 +1,62 @@
+name: Tao IPA BandRoute
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/ios.yml"
+      - "BandRoute-iOS.zip"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Unpack and test
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f BandRoute-iOS.zip || { echo "::error::Upload BandRoute-iOS.zip at the root of the repository first."; exit 1; }
+          unzip -q BandRoute-iOS.zip -d "$RUNNER_TEMP/src"
+          cd "$RUNNER_TEMP/src/BandRoute"
+          xcodebuild -version
+          bash test.sh
+
+      - name: Build for iPhone
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/src/BandRoute"
+          xcodebuild -project BandRoute.xcodeproj -scheme BandRoute \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            VALIDATE_PRODUCT=NO build
+
+      - name: Package unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/BandRoute.app"
+          test -x "$app/BandRoute"
+          plutil -lint "$app/Info.plist"
+          mkdir -p "$RUNNER_TEMP/package/Payload"
+          cp -R "$app" "$RUNNER_TEMP/package/Payload/"
+          cd "$RUNNER_TEMP/package"
+          zip -qry "$GITHUB_WORKSPACE/BandRoute.ipa" Payload
+          unzip -tq "$GITHUB_WORKSPACE/BandRoute.ipa"
+
+      - name: Downloadable IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: BandRoute-IPA
+          path: BandRoute.ipa
+          if-no-files-found: error
+          retention-days: 7
